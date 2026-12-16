@@ -1,6 +1,6 @@
 # finnhub-mcp-server - Directory Structure
 
-Generated on: 2026-11-20 22:45:16
+Generated on: 2026-12-16 10:57:42
 
 ```text
 finnhub-mcp-server/
@@ -151,11 +151,13 @@ finnhub-mcp-server/
 │   │       └── definitions/
 │   │           ├── get-company.tool.ts
 │   │           ├── get-earnings.tool.ts
+│   │           ├── get-insider-activity.tool.ts
 │   │           ├── get-news.tool.ts
 │   │           ├── get-quote.tool.ts
 │   │           ├── get-recommendations.tool.ts
 │   │           ├── index.ts
 │   │           ├── search-symbols.tool.ts
+│   │           ├── tool-helpers.ts
 │   │           └── window-page.ts
 │   ├── services/
 │   │   └── finnhub/
@@ -166,7 +168,12 @@ finnhub-mcp-server/
 │   └── index.ts
 ├── tests/
 │   ├── config/
+│   │   ├── server-config.test.ts
 │   │   └── session-mode.test.ts
+│   ├── fixtures/
+│   │   ├── insider-sentiment-dal-2026.json
+│   │   ├── insider-transactions-aapl-excerpt.json
+│   │   └── insider-transactions-dal-w4.json
 │   ├── mcp-server/
 │   │   ├── resources/
 │   │   │   └── definitions/
@@ -175,16 +182,19 @@ finnhub-mcp-server/
 │   │       └── definitions/
 │   │           ├── get-company.tool.test.ts
 │   │           ├── get-earnings.tool.test.ts
+│   │           ├── get-insider-activity.tool.test.ts
 │   │           ├── get-news.tool.test.ts
 │   │           ├── get-quote.tool.test.ts
 │   │           ├── get-recommendations.tool.test.ts
-│   │           └── search-symbols.tool.test.ts
+│   │           ├── search-symbols.tool.test.ts
+│   │           └── window-page.test.ts
 │   ├── prompts/
 │   ├── resources/
 │   ├── scripts/
 │   │   └── bundle-agent-docs.test.ts
 │   ├── services/
 │   │   └── finnhub/
+│   │       ├── date-window.test.ts
 │   │       └── finnhub-service.test.ts
 │   └── tools/
 ├── .dockerignore
@@ -209,6 +219,7 @@ finnhub-mcp-server/
 ├── server.json
 ├── tsconfig.build.json
 ├── tsconfig.json
+├── tsconfig.scripts.json
 └── vitest.config.ts
 ```
 

@@ -30,7 +30,7 @@
   "interface": {
     "displayName": "finnhub-mcp-server",
     "shortDescription": "Real-time US-equity market data via Finnhub.",
-    "longDescription": "Six tools covering real-time US-equity market data via the Finnhub REST API: resolve a company name to a US ticker, fetch a live quote paired with market-open status (never presenting a stale price as live), get one-call company context (profile + fundamentals + peers), read earnings history and the upcoming-releases calendar, pull company or market news, and surface analyst recommendation trends. Free tier covers US stocks only; a free Finnhub API key is required.",
+    "longDescription": "Seven tools covering real-time US-equity market data via the Finnhub REST API: resolve a company name to a ticker, fetch a quote paired with exchange-date market-status freshness, get one-call company context (profile + fundamentals + distinct peers), read earnings history and the date-window earnings calendar (estimates and reported actuals), pull company or market news, surface analyst recommendation trends, and inspect insider transactions and monthly sentiment. Free tier covers US stocks only; a free Finnhub API key is required.",
     "developerName": "cyanheads",
     "category": "Finance",
     "capabilities": ["Read"],
