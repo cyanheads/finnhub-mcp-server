@@ -1,0 +1,89 @@
+{
+  "data": [
+    {
+      "name": "Borders Ben",
+      "share": 38288,
+      "change": -40,
+      "filingDate": "2026-10-19",
+      "transactionDate": "2026-10-16",
+      "transactionCode": "S",
+      "transactionPrice": 347.43,
+      "id": "0001140361-26-040127",
+      "symbol": "AAPL",
+      "source": "sec",
+      "isDerivative": false,
+      "currency": ""
+    },
+    {
+      "name": "Borders Ben",
+      "share": 38328,
+      "change": -40,
+      "filingDate": "2026-10-19",
+      "transactionDate": "2026-10-16",
+      "transactionCode": "S",
+      "transactionPrice": 346.22,
+      "id": "0001140361-26-040127",
+      "symbol": "AAPL",
+      "source": "sec",
+      "isDerivative": false,
+      "currency": ""
+    },
+    {
+      "name": "COOK TIMOTHY D",
+      "share": 3237843,
+      "change": -26325,
+      "filingDate": "2026-10-05",
+      "transactionDate": "2026-10-02",
+      "transactionCode": "G",
+      "transactionPrice": 0,
+      "id": "0001140361-26-038674",
+      "symbol": "AAPL",
+      "source": "sec",
+      "isDerivative": false,
+      "currency": ""
+    },
+    {
+      "name": "O'BRIEN DEIRDRE",
+      "share": 136810,
+      "change": -5625,
+      "filingDate": "2026-10-05",
+      "transactionDate": "2026-10-02",
+      "transactionCode": "S",
+      "transactionPrice": 333.91,
+      "id": "0001140361-26-038672",
+      "symbol": "AAPL",
+      "source": "sec",
+      "isDerivative": false,
+      "currency": ""
+    },
+    {
+      "name": "O'BRIEN DEIRDRE",
+      "share": 0,
+      "change": 99878,
+      "filingDate": "2026-10-05",
+      "transactionDate": "2026-10-01",
+      "transactionCode": "M",
+      "transactionPrice": 0,
+      "id": "0001140361-26-038672",
+      "symbol": "AAPL",
+      "source": "sec",
+      "isDerivative": true,
+      "currency": ""
+    },
+    {
+      "name": "O'BRIEN DEIRDRE",
+      "share": 183199,
+      "change": -53489,
+      "filingDate": "2026-10-05",
+      "transactionDate": "2026-10-01",
+      "transactionCode": "F",
+      "transactionPrice": 330.32,
+      "id": "0001140361-26-038672",
+      "symbol": "AAPL",
+      "source": "sec",
+      "isDerivative": false,
+      "currency": ""
+    }
+  ],
+  "symbol": "AAPL"
+}

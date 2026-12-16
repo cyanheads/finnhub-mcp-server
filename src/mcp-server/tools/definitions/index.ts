@@ -6,6 +6,7 @@
 
 import { getCompany } from './get-company.tool.js';
 import { getEarnings } from './get-earnings.tool.js';
+import { getInsiderActivity } from './get-insider-activity.tool.js';
 import { getNews } from './get-news.tool.js';
 import { getQuote } from './get-quote.tool.js';
 import { getRecommendations } from './get-recommendations.tool.js';
@@ -18,4 +19,5 @@ export const allToolDefinitions = [
   getEarnings,
   getNews,
   getRecommendations,
+  getInsiderActivity,
 ];

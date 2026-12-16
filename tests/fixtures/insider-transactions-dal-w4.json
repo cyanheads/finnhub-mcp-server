@@ -1,0 +1,89 @@
+{
+  "data": [
+    {
+      "name": "BELLEMARE ALAIN",
+      "share": 20060,
+      "change": -13000,
+      "filingDate": "2026-11-09",
+      "transactionDate": "2026-11-06",
+      "transactionCode": "M",
+      "transactionPrice": 0,
+      "id": "0001683168-26-008443",
+      "symbol": "DAL",
+      "source": "sec",
+      "isDerivative": true,
+      "currency": ""
+    },
+    {
+      "name": "BELLEMARE ALAIN",
+      "share": 80025,
+      "change": -13000,
+      "filingDate": "2026-11-09",
+      "transactionDate": "2026-11-06",
+      "transactionCode": "S",
+      "transactionPrice": 86.064,
+      "id": "0001683168-26-008443",
+      "symbol": "DAL",
+      "source": "sec",
+      "isDerivative": false,
+      "currency": ""
+    },
+    {
+      "name": "BELLEMARE ALAIN",
+      "share": 93025,
+      "change": 13000,
+      "filingDate": "2026-11-09",
+      "transactionDate": "2026-11-06",
+      "transactionCode": "M",
+      "transactionPrice": 39.78,
+      "id": "0001683168-26-008443",
+      "symbol": "DAL",
+      "source": "sec",
+      "isDerivative": false,
+      "currency": ""
+    },
+    {
+      "name": "BELLEMARE ALAIN",
+      "share": 80025,
+      "change": -15000,
+      "filingDate": "2026-11-09",
+      "transactionDate": "2026-11-06",
+      "transactionCode": "S",
+      "transactionPrice": 85.82,
+      "id": "0001683168-26-008443",
+      "symbol": "DAL",
+      "source": "sec",
+      "isDerivative": false,
+      "currency": ""
+    },
+    {
+      "name": "Carter Peter W",
+      "share": 379754,
+      "change": -44950,
+      "filingDate": "2026-11-06",
+      "transactionDate": "2026-11-04",
+      "transactionCode": "S",
+      "transactionPrice": 89.287,
+      "id": "0001683168-26-008387",
+      "symbol": "DAL",
+      "source": "sec",
+      "isDerivative": false,
+      "currency": ""
+    },
+    {
+      "name": "Bastian Edward H",
+      "share": 1313448,
+      "change": -50000,
+      "filingDate": "2026-10-30",
+      "transactionDate": "2026-10-29",
+      "transactionCode": "S",
+      "transactionPrice": 82,
+      "id": "0001683168-26-008205",
+      "symbol": "DAL",
+      "source": "sec",
+      "isDerivative": false,
+      "currency": ""
+    }
+  ],
+  "symbol": "DAL"
+}
