@@ -5,9 +5,27 @@
 
 import { forbidden, JsonRpcErrorCode } from '@cyanheads/mcp-ts-core/errors';
 import { createMockContext, getEnrichment, runToolContract } from '@cyanheads/mcp-ts-core/testing';
+import { Parser } from 'commonmark';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { getRecommendations } from '@/mcp-server/tools/definitions/get-recommendations.tool.js';
 import * as svc from '@/services/finnhub/finnhub-service.js';
+
+function parseMarkdown(markdown: string): { nodeTypes: string[]; text: string } {
+  const walker = new Parser().parse(markdown).walker();
+  const nodeTypes: string[] = [];
+  let text = '';
+  let step = walker.next();
+  while (step) {
+    const { node, entering } = step;
+    if (entering) {
+      nodeTypes.push(node.type);
+      if (node.type === 'text' || node.type === 'code') text += node.literal ?? '';
+      else if (node.type === 'softbreak' || node.type === 'linebreak') text += '\n';
+    }
+    step = walker.next();
+  }
+  return { nodeTypes, text };
+}
 
 function mockRecs(impl: () => unknown): void {
   vi.spyOn(svc, 'getFinnhubService').mockReturnValue({
@@ -208,10 +226,261 @@ describe('getRecommendations', () => {
   it('format() renders the per-month rating counts', () => {
     const blocks = getRecommendations.format!({
       symbol: 'AAPL',
-      trends: [{ period: '2026-06-01', strongBuy: 14, buy: 24, hold: 15, sell: 2, strongSell: 0 }],
+      trends: [
+        {
+          symbol: 'AAPL',
+          period: '2026-06-01',
+          strongBuy: 14,
+          buy: 24,
+          hold: 15,
+          sell: 2,
+          strongSell: 0,
+        },
+      ],
     });
     const text = blocks.map((b) => (b.type === 'text' ? b.text : '')).join('');
     expect(text).toContain('2026-06-01');
     expect(text).toContain('14 strong-buy');
+    expect(text).toContain('(AAPL)');
   });
+
+  it('characterizes uncapped positive limit and 1 upstream request for non-comma symbols', async () => {
+    mockRecs(() => [
+      {
+        symbol: 'BRK.B',
+        period: '2026-10-01',
+        strongBuy: 1,
+        buy: 1,
+        hold: 1,
+        sell: 0,
+        strongSell: 0,
+      },
+    ]);
+    const res = await runToolContract(getRecommendations, { symbol: 'BRK.B', limit: 500 });
+    expect(res.isError).toBeUndefined();
+    expect(svc.getFinnhubService().recommendations).toHaveBeenCalledTimes(1);
+  });
+
+  it('surfaces trends[].symbol, emits deduplicated substitution notice, and composes with truncation', async () => {
+    mockRecs(() => [
+      {
+        symbol: ' BRK.A ',
+        period: '2026-12-01',
+        strongBuy: 0,
+        buy: 1,
+        hold: 3,
+        sell: 3,
+        strongSell: 3,
+      },
+      {
+        symbol: 'BRK.A',
+        period: '2026-11-01',
+        strongBuy: 0,
+        buy: 1,
+        hold: 3,
+        sell: 3,
+        strongSell: 3,
+      },
+    ]);
+    const brk = await runToolContract(getRecommendations, { symbol: 'BRK.B', limit: 1 });
+    expect(brk.structuredContent).toMatchObject({
+      symbol: 'BRK.B',
+      trends: [{ symbol: 'BRK.A', period: '2026-12-01' }],
+      totalCount: 2,
+      truncated: true,
+      nextOffset: 1,
+    });
+    const notice = (brk.structuredContent as { notice?: string }).notice ?? '';
+    expect(notice).toContain('BRK.B');
+    expect(notice.split('BRK.A').length - 1).toBe(1);
+    expect(notice).toContain('offset 1');
+    expect(brk.content[0]).toMatchObject({ text: expect.stringContaining('(BRK.A)') });
+
+    // Missing/empty/non-string symbol -> null, no notice, no literal "null"
+    mockRecs(() => [
+      { period: '2026-12-01', strongBuy: 1, buy: 2, hold: 0, sell: 0, strongSell: 0 },
+      { symbol: '  ', period: '2026-11-01', strongBuy: 1, buy: 1, hold: 0, sell: 0, strongSell: 0 },
+    ]);
+    const missing = await runToolContract(getRecommendations, { symbol: 'AAPL' });
+    expect(missing.structuredContent).toMatchObject({
+      trends: [{ symbol: null }, { symbol: null }],
+    });
+    expect(missing.structuredContent).not.toHaveProperty('notice');
+    expect(missing.content.map((b) => (b.type === 'text' ? b.text : '')).join('')).not.toContain(
+      'null',
+    );
+
+    // Markdown punctuation in returned symbol stays raw in structuredContent.notice and escapes in trailer
+    mockRecs(() => [
+      {
+        symbol: 'C<D>*E*',
+        period: '2026-12-01',
+        strongBuy: 1,
+        buy: 0,
+        hold: 0,
+        sell: 0,
+        strongSell: 0,
+      },
+    ]);
+    const esc = await runToolContract(getRecommendations, { symbol: 'A*B' });
+    const rawNotice = (esc.structuredContent as { notice?: string }).notice ?? '';
+    expect(rawNotice).toContain('C<D>*E*');
+    const trailer = esc.content[1]?.type === 'text' ? esc.content[1].text : '';
+    const quoteBlock = trailer
+      .split('\n')
+      .filter((line) => line.startsWith('>'))
+      .join('\n');
+    const parsedTrailer = parseMarkdown(quoteBlock);
+    expect(parsedTrailer.nodeTypes).not.toContain('html_inline');
+    expect(parsedTrailer.nodeTypes).not.toContain('emph');
+    expect(parsedTrailer.text).toBe(rawNotice);
+  });
+
+  it('pages deterministically across reshuffled ties using code-unit comparison and handles exhausted pages', async () => {
+    const rows = [
+      { symbol: 'a', period: '2026-12-01', strongBuy: 2, buy: 1, hold: 0, sell: 0, strongSell: 0 },
+      { symbol: 'B', period: '2026-12-01', strongBuy: 2, buy: 2, hold: 0, sell: 0, strongSell: 0 },
+      { symbol: 'B', period: '2026-12-01', strongBuy: 2, buy: 1, hold: 1, sell: 0, strongSell: 0 },
+      { symbol: 'B', period: '2026-12-01', strongBuy: 2, buy: 1, hold: 0, sell: 1, strongSell: 0 },
+      { symbol: 'B', period: '2026-12-01', strongBuy: 2, buy: 1, hold: 0, sell: 0, strongSell: 1 },
+      { symbol: 'B', period: '2026-12-01', strongBuy: 2, buy: 1, hold: 0, sell: 0, strongSell: 0 },
+      { symbol: 'B', period: '2026-12-01', strongBuy: 1, buy: 5, hold: 0, sell: 0, strongSell: 0 },
+      { symbol: null, period: '2026-12-01', strongBuy: 9, buy: 0, hold: 0, sell: 0, strongSell: 0 },
+    ];
+    let order = [...rows];
+    mockRecs(() => order);
+
+    const collected: string[] = [];
+    let offset: number | undefined;
+    for (let i = 0; i < 12; i++) {
+      // Reverse upstream on every other refetch to prove deterministic tie ordering
+      order = i % 2 === 0 ? [...rows] : [...rows].reverse();
+      const res = await runToolContract(getRecommendations, {
+        symbol: 'TEST',
+        limit: 1,
+        ...(offset !== undefined && { offset }),
+      });
+      const sc = res.structuredContent as {
+        nextOffset?: number;
+        trends: Array<{
+          buy: number;
+          hold: number;
+          sell: number;
+          strongBuy: number;
+          strongSell: number;
+          symbol: string | null;
+        }>;
+      };
+      const row = sc.trends[0];
+      collected.push(
+        `${row?.symbol}:${row?.strongBuy}/${row?.buy}/${row?.hold}/${row?.sell}/${row?.strongSell}`,
+      );
+      offset = sc.nextOffset;
+      if (offset === undefined) break;
+    }
+    expect(collected).toEqual([
+      'B:1/5/0/0/0',
+      'B:2/1/0/0/0',
+      'B:2/1/0/0/1',
+      'B:2/1/0/1/0',
+      'B:2/1/1/0/0',
+      'B:2/2/0/0/0',
+      'a:2/1/0/0/0',
+      'null:9/0/0/0/0',
+    ]);
+    expect(getRecommendations.enrichment).toHaveProperty('nextOffset');
+    expect(getRecommendations.enrichment).toHaveProperty('notice');
+    expect(getRecommendations.enrichment).not.toHaveProperty('fetchedFrom');
+    expect(getRecommendations.enrichment).not.toHaveProperty('fetchedTo');
+
+    // Invalid offsets fail before fetching
+    mockRecs(() => rows);
+    for (const bad of [-1, 1.5]) {
+      const res = await runToolContract(getRecommendations, { symbol: 'TEST', offset: bad });
+      expect(res.isError).toBe(true);
+      expect(svc.getFinnhubService().recommendations).not.toHaveBeenCalled();
+    }
+
+    // Empty upstream still throws no_coverage even with offset > 0
+    mockRecs(() => []);
+    const empty = await runToolContract(getRecommendations, { symbol: 'TEST', offset: 2 });
+    expect(empty.structuredContent).toMatchObject({
+      error: { code: JsonRpcErrorCode.NotFound, data: { reason: 'no_coverage' } },
+    });
+
+    // Exhausted offset succeeds with empty page, exhausted notice + substitution notice
+    mockRecs(() => [
+      {
+        symbol: 'BRK.A',
+        period: '2026-12-01',
+        strongBuy: 0,
+        buy: 1,
+        hold: 3,
+        sell: 3,
+        strongSell: 3,
+      },
+    ]);
+    const exhausted = await runToolContract(getRecommendations, { symbol: 'BRK.B', offset: 1 });
+    expect(exhausted.structuredContent).toMatchObject({
+      symbol: 'BRK.B',
+      trends: [],
+      totalCount: 1,
+    });
+    expect(exhausted.structuredContent).not.toHaveProperty('truncated');
+    expect(exhausted.structuredContent).not.toHaveProperty('nextOffset');
+    const exhaustedNotice = (exhausted.structuredContent as { notice?: string }).notice ?? '';
+    expect(exhaustedNotice).toContain('BRK.A');
+    expect(exhaustedNotice).toContain('traversed');
+    expect(exhaustedNotice).not.toMatch(/widen/i);
+    expect(exhaustedNotice).not.toMatch(/next offset/i);
+    expect(exhausted.content[0]).toMatchObject({
+      text: expect.stringContaining('No recommendation trends on this page.'),
+    });
+  });
+
+  it('escapes symbol, period, and trends[].symbol in format()', () => {
+    const raw = getRecommendations.format!({
+      symbol: 'A<B>*C*',
+      trends: [
+        {
+          symbol: 'T<1>*2*',
+          period: '2026 <Q1> *est*',
+          strongBuy: 1,
+          buy: 2,
+          hold: 3,
+          sell: 4,
+          strongSell: 5,
+        },
+      ],
+    })
+      .map((b) => (b.type === 'text' ? b.text : ''))
+      .join('');
+    const parsed = parseMarkdown(raw);
+    expect(parsed.nodeTypes).not.toContain('html_inline');
+    expect(parsed.nodeTypes).not.toContain('emph');
+    expect(parsed.text).toContain('A<B>*C*');
+    expect(parsed.text).toContain('2026 <Q1> *est*');
+    expect(parsed.text).toContain('T<1>*2*');
+  });
+
+  it.each(['AAPL,MSFT', 'AAPL, MSFT', 'AAPL,', ',AAPL'])(
+    'rejects comma-separated symbol %j with multiple_symbols before any upstream call',
+    async (symbol) => {
+      mockRecs(() => []);
+      const service = svc.getFinnhubService();
+      const result = await runToolContract(getRecommendations, { symbol });
+      expect(result.isError).toBe(true);
+      expect(result.structuredContent).toMatchObject({
+        error: {
+          code: JsonRpcErrorCode.ValidationError,
+          data: { reason: 'multiple_symbols' },
+        },
+      });
+      const text = result.content.map((b) => (b.type === 'text' ? b.text : '')).join('');
+      expect(text).toContain('symbol');
+      expect(text).not.toContain('\\`');
+      expect(text).toContain('AAPL');
+      expect(service.recommendations).not.toHaveBeenCalled();
+    },
+  );
 });

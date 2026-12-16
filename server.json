@@ -29,6 +29,13 @@
           "default": "https://finnhub.io/api/v1"
         },
         {
+          "name": "FINNHUB_CLAMP_LIMITS",
+          "description": "Clamp oversized limit values to each path cap (250 news/search, 1,500 earnings calendar, 1,000 insider transactions) with a notice instead of failing with limit_exceeded.",
+          "format": "boolean",
+          "isRequired": false,
+          "default": "true"
+        },
+        {
           "name": "MCP_LOG_LEVEL",
           "description": "Sets the minimum log level for output (e.g., 'debug', 'info', 'warn').",
           "format": "string",
@@ -65,6 +72,13 @@
           "format": "string",
           "isRequired": false,
           "default": "https://finnhub.io/api/v1"
+        },
+        {
+          "name": "FINNHUB_CLAMP_LIMITS",
+          "description": "Clamp oversized limit values to each path cap (250 news/search, 1,500 earnings calendar, 1,000 insider transactions) with a notice instead of failing with limit_exceeded.",
+          "format": "boolean",
+          "isRequired": false,
+          "default": "true"
         },
         {
           "name": "MCP_HTTP_HOST",

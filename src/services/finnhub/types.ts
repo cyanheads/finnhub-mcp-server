@@ -50,7 +50,8 @@ export interface FinnhubMarketStatus {
   exchange: string;
   holiday: string | null;
   isOpen: boolean;
-  session: 'pre-market' | 'regular' | 'post-market' | null;
+  /** Session label such as "pre-market", "regular", "post-market", "overnight", or null when closed. */
+  session: string | null;
   t: number;
   timezone: string;
 }
@@ -85,17 +86,18 @@ export interface FinnhubProfile {
  */
 export interface FinnhubMetricResponse {
   metric?: {
-    peTTM?: number;
-    epsTTM?: number;
-    '52WeekHigh'?: number;
-    '52WeekLow'?: number;
-    beta?: number;
-    currentDividendYieldTTM?: number;
-    netProfitMarginTTM?: number;
-    grossMarginTTM?: number;
-    revenueGrowthTTMYoy?: number;
-    roeTTM?: number;
-    [key: string]: number | string | undefined;
+    peTTM?: number | null;
+    pb?: number | null;
+    epsTTM?: number | null;
+    '52WeekHigh'?: number | null;
+    '52WeekLow'?: number | null;
+    beta?: number | null;
+    currentDividendYieldTTM?: number | null;
+    netProfitMarginTTM?: number | null;
+    grossMarginTTM?: number | null;
+    revenueGrowthTTMYoy?: number | null;
+    roeTTM?: number | null;
+    [key: string]: number | string | null | undefined;
   };
   metricType?: string;
   symbol?: string;
@@ -109,7 +111,7 @@ export interface FinnhubEarning {
   quarter: number;
   surprise: number | null;
   surprisePercent: number | null;
-  symbol: string;
+  symbol?: string | null;
   year: number;
 }
 
@@ -153,5 +155,42 @@ export interface FinnhubRecommendation {
   sell: number;
   strongBuy: number;
   strongSell: number;
-  symbol: string;
+  symbol?: string | null;
+}
+
+/** A single filing row from `GET /stock/insider-transactions`. */
+export interface FinnhubInsiderTransaction {
+  change?: number | null;
+  currency?: string | null;
+  filingDate?: string | null;
+  id?: string | null;
+  isDerivative?: boolean | null;
+  name?: string | null;
+  share?: number | null;
+  source?: string | null;
+  symbol?: string | null;
+  transactionCode?: string | null;
+  transactionDate?: string | null;
+  transactionPrice?: number | null;
+}
+
+/** `GET /stock/insider-transactions?symbol={symbol}&from={from}&to={to}`. */
+export interface FinnhubInsiderTransactionsResponse {
+  data: FinnhubInsiderTransaction[];
+  symbol?: string | null;
+}
+
+/** A single monthly observation from `GET /stock/insider-sentiment`. */
+export interface FinnhubInsiderSentiment {
+  change: number;
+  month: number;
+  mspr: number;
+  symbol?: string | null;
+  year: number;
+}
+
+/** `GET /stock/insider-sentiment?symbol={symbol}&from={from}&to={to}`. */
+export interface FinnhubInsiderSentimentResponse {
+  data: FinnhubInsiderSentiment[];
+  symbol?: string | null;
 }

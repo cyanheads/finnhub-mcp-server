@@ -17,6 +17,8 @@ import { getServerConfig } from '@/config/server-config.js';
 import type {
   FinnhubEarning,
   FinnhubEarningsCalendar,
+  FinnhubInsiderSentimentResponse,
+  FinnhubInsiderTransactionsResponse,
   FinnhubMarketStatus,
   FinnhubMetricResponse,
   FinnhubNewsArticle,
@@ -146,6 +148,36 @@ export class FinnhubService {
       '/stock/recommendation',
       { symbol },
       'recommendations',
+      ctx,
+    );
+  }
+
+  /** `GET /stock/insider-transactions?symbol={symbol}&from={from}&to={to}`. */
+  insiderTransactions(
+    symbol: string,
+    from: string,
+    to: string,
+    ctx: Context,
+  ): Promise<FinnhubInsiderTransactionsResponse> {
+    return this.request<FinnhubInsiderTransactionsResponse>(
+      '/stock/insider-transactions',
+      { symbol, from, to },
+      'insiderTransactions',
+      ctx,
+    );
+  }
+
+  /** `GET /stock/insider-sentiment?symbol={symbol}&from={from}&to={to}`. */
+  insiderSentiment(
+    symbol: string,
+    from: string,
+    to: string,
+    ctx: Context,
+  ): Promise<FinnhubInsiderSentimentResponse> {
+    return this.request<FinnhubInsiderSentimentResponse>(
+      '/stock/insider-sentiment',
+      { symbol, from, to },
+      'insiderSentiment',
       ctx,
     );
   }

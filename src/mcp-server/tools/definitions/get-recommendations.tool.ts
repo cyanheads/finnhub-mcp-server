@@ -7,7 +7,18 @@
 
 import { tool, z } from '@cyanheads/mcp-ts-core';
 import { JsonRpcErrorCode, McpError } from '@cyanheads/mcp-ts-core/errors';
+import { escapeMarkdownInline } from '@cyanheads/mcp-ts-core/utils';
 import { getFinnhubService } from '@/services/finnhub/finnhub-service.js';
+import {
+  compareNullableNumber,
+  compareNullableText,
+  compareText,
+  escapedNoticeTrailer,
+  hasMultipleSymbols,
+  normalizeOptionalTicker,
+  symbolSubstitutionNotice,
+} from './tool-helpers.js';
+import { nextOffsetEnrichment, pageWindow } from './window-page.js';
 
 export const getRecommendations = tool('finnhub_get_recommendations', {
   description:
@@ -30,6 +41,14 @@ export const getRecommendations = tool('finnhub_get_recommendations', {
       .describe(
         'Maximum months to return from available upstream history, newest first (default 12). Increasing the limit can return more rows within Finnhub’s available history.',
       ),
+    offset: z
+      .number()
+      .int()
+      .min(0)
+      .optional()
+      .describe(
+        'Zero-based offset in fetched months, newest first. Omitted starts at the newest month; each page refetches upstream data and rows may shift.',
+      ),
   }),
   output: z.object({
     symbol: z.string().describe('The symbol queried, trimmed and uppercased.'),
@@ -37,6 +56,12 @@ export const getRecommendations = tool('finnhub_get_recommendations', {
       .array(
         z
           .object({
+            symbol: z
+              .string()
+              .nullable()
+              .describe(
+                'Symbol returned by Finnhub for this recommendation row, trimmed. Can differ from the queried `symbol` (e.g., "BRK.A" for "BRK.B"). Null when omitted.',
+              ),
             period: z.string().describe('Month the consensus is for (YYYY-MM-DD, first of month).'),
             strongBuy: z
               .number()
@@ -56,13 +81,28 @@ export const getRecommendations = tool('finnhub_get_recommendations', {
   }),
 
   enrichment: {
-    totalCount: z.number().describe('Total months available before the limit.'),
-    truncated: z.boolean().optional().describe('True when months were capped at the limit.'),
-    shown: z.number().optional().describe('Number of months returned.'),
-    cap: z.number().optional().describe('The limit that was applied.'),
+    totalCount: z.number().describe('Total months available before local paging.'),
+    truncated: z
+      .boolean()
+      .optional()
+      .describe('True when more fetched months remain past this page.'),
+    shown: z.number().optional().describe('Number of months returned on this page.'),
+    cap: z.number().optional().describe('The limit applied to this page.'),
+    notice: z
+      .string()
+      .optional()
+      .describe('Guidance about returned-ticker substitution, continuation, or exhausted pages.'),
+    ...nextOffsetEnrichment,
   },
+  enrichmentTrailer: escapedNoticeTrailer,
 
   errors: [
+    {
+      reason: 'multiple_symbols',
+      code: JsonRpcErrorCode.ValidationError,
+      when: 'The `symbol` parameter contained a comma separating multiple tickers.',
+      recovery: 'Pass a single ticker in symbol (e.g., "AAPL") and call the tool once per symbol.',
+    },
     {
       reason: 'no_coverage',
       code: JsonRpcErrorCode.NotFound,
@@ -79,6 +119,17 @@ export const getRecommendations = tool('finnhub_get_recommendations', {
   ],
 
   async handler(input, ctx) {
+    if (hasMultipleSymbols(input.symbol)) {
+      throw ctx.fail(
+        'multiple_symbols',
+        `The symbol parameter accepts one ticker at a time (e.g., "AAPL"), not "${input.symbol}".`,
+        {
+          symbol: input.symbol,
+          ...ctx.recoveryFor('multiple_symbols'),
+        },
+      );
+    }
+
     const service = getFinnhubService();
     let raw: Awaited<ReturnType<typeof service.recommendations>>;
     try {
@@ -100,30 +151,49 @@ export const getRecommendations = tool('finnhub_get_recommendations', {
       });
     }
 
-    const sorted = [...raw].sort((a, b) => b.period.localeCompare(a.period));
-    const trends = sorted.map((r) => ({
-      period: r.period,
-      strongBuy: r.strongBuy,
-      buy: r.buy,
-      hold: r.hold,
-      sell: r.sell,
-      strongSell: r.strongSell,
-    }));
+    const trends = raw
+      .map((r) => ({
+        symbol: normalizeOptionalTicker(r.symbol),
+        period: r.period,
+        strongBuy: r.strongBuy,
+        buy: r.buy,
+        hold: r.hold,
+        sell: r.sell,
+        strongSell: r.strongSell,
+      }))
+      .sort(
+        (a, b) =>
+          compareText(b.period, a.period) ||
+          compareNullableText(a.symbol, b.symbol) ||
+          compareNullableNumber(a.strongBuy, b.strongBuy) ||
+          compareNullableNumber(a.buy, b.buy) ||
+          compareNullableNumber(a.hold, b.hold) ||
+          compareNullableNumber(a.sell, b.sell) ||
+          compareNullableNumber(a.strongSell, b.strongSell),
+      );
 
-    ctx.enrich.total(trends.length);
-    const sliced = trends.slice(0, input.limit);
-    if (trends.length > input.limit) {
-      ctx.enrich.truncated({ shown: sliced.length, cap: input.limit });
-    }
+    const substitutionNotice = symbolSubstitutionNotice(
+      input.symbol,
+      trends.map((t) => t.symbol),
+    );
+    const sliced = pageWindow(trends, { limit: input.limit, offset: input.offset }, ctx, {
+      notices: [substitutionNotice],
+    });
 
     return { symbol: input.symbol, trends: sliced };
   },
 
   format: (result) => {
-    const lines = [`**${result.symbol}** analyst recommendations (newest first):`];
+    const lines = [
+      `**${escapeMarkdownInline(result.symbol)}** analyst recommendations (newest first):`,
+    ];
+    if (result.trends.length === 0) {
+      lines.push('No recommendation trends on this page.');
+    }
     for (const t of result.trends) {
+      const rowSymbol = t.symbol ? ` (${escapeMarkdownInline(t.symbol)})` : '';
       lines.push(
-        `- ${t.period}: ${t.strongBuy} strong-buy / ${t.buy} buy / ${t.hold} hold / ${t.sell} sell / ${t.strongSell} strong-sell`,
+        `- ${escapeMarkdownInline(t.period)}: ${t.strongBuy} strong-buy / ${t.buy} buy / ${t.hold} hold / ${t.sell} sell / ${t.strongSell} strong-sell${rowSymbol}`,
       );
     }
     return [{ type: 'text', text: lines.join('\n') }];

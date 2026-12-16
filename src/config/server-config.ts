@@ -1,8 +1,9 @@
 /**
  * @fileoverview Server-specific configuration for finnhub-mcp-server.
  * Lazy-parsed Zod schema, separate from the framework's core config. Maps the
- * server's domain env vars (`FINNHUB_API_KEY`, `FINNHUB_BASE_URL`) so a missing
- * or invalid value fails loudly at startup, naming the variable.
+ * server's domain env vars (`FINNHUB_API_KEY`, `FINNHUB_BASE_URL`,
+ * `FINNHUB_CLAMP_LIMITS`) so a missing or invalid value fails loudly at
+ * startup, naming the variable.
  * @module config/server-config
  */
 
@@ -24,6 +25,12 @@ const ServerConfigSchema = z.object({
     .string()
     .default('https://finnhub.io/api/v1')
     .describe('Finnhub REST API base URL. Override for local testing or a proxy.'),
+  clampLimits: z
+    .stringbool()
+    .default(true)
+    .describe(
+      'Clamp oversized limit values to each path cap (250 news/search, 1,500 earnings calendar, 1,000 insider transactions) with a notice instead of failing with limit_exceeded.',
+    ),
 });
 
 export type ServerConfig = z.infer<typeof ServerConfigSchema>;
@@ -39,6 +46,7 @@ export function getServerConfig(): ServerConfig {
   _config ??= parseEnvConfig(ServerConfigSchema, {
     apiKey: 'FINNHUB_API_KEY',
     baseUrl: 'FINNHUB_BASE_URL',
+    clampLimits: 'FINNHUB_CLAMP_LIMITS',
   });
   return _config;
 }

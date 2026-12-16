@@ -21,7 +21,8 @@
         "MCP_TRANSPORT_TYPE": "stdio",
         "MCP_AUTH_MODE": "none",
         "NODE_ENV": "production",
-        "FINNHUB_API_KEY": "${user_config.finnhub_api_key}"
+        "FINNHUB_API_KEY": "${user_config.finnhub_api_key}",
+        "FINNHUB_CLAMP_LIMITS": "${user_config.finnhub_clamp_limits}"
       }
     }
   },
@@ -37,6 +38,13 @@
       "type": "string",
       "required": true,
       "sensitive": true
+    },
+    "finnhub_clamp_limits": {
+      "title": "Clamp Oversized Limits",
+      "description": "Clamp limit values above each path cap (250 news/search, 1,500 earnings calendar, 1,000 insider transactions) with a notice instead of failing with limit_exceeded.",
+      "type": "boolean",
+      "required": false,
+      "default": true
     }
   }
 }

@@ -8,18 +8,32 @@
 import { tool, z } from '@cyanheads/mcp-ts-core';
 import { JsonRpcErrorCode, McpError } from '@cyanheads/mcp-ts-core/errors';
 import { escapeMarkdownInline, markdownLink } from '@cyanheads/mcp-ts-core/utils';
-import { dateWindow } from '@/services/finnhub/date-window.js';
+import {
+  dateWindow,
+  subtractUtcMonths,
+  utcDateRangeEpochBounds,
+} from '@/services/finnhub/date-window.js';
 import { getFinnhubService } from '@/services/finnhub/finnhub-service.js';
 import { normalizeArticleText } from '@/services/finnhub/normalize-article-text.js';
 import type { FinnhubNewsArticle } from '@/services/finnhub/types.js';
-import { pageWindow, windowPageEnrichment } from './window-page.js';
+import {
+  compareText,
+  escapedNoticeTrailer,
+  hasMultipleSymbols,
+  ignoredFiltersNotice,
+} from './tool-helpers.js';
+import {
+  formatClampNotice,
+  pageWindow,
+  resolveClampedLimit,
+  windowPageEnrichment,
+} from './window-page.js';
+
+const NEWS_PAGE_LIMIT = 250;
+const COMPANY_FREE_HISTORY_MONTHS = 12;
 
 function isoTimestamp(seconds: number): string {
   return new Date(seconds * 1000).toISOString();
-}
-
-function compareText(a: string, b: string): number {
-  return a < b ? -1 : a > b ? 1 : 0;
 }
 
 function articleTie(a: FinnhubNewsArticle, b: FinnhubNewsArticle): number {
@@ -58,7 +72,7 @@ function normalizeArticle(a: FinnhubNewsArticle): {
 
 export const getNews = tool('finnhub_get_news', {
   description:
-    "Financial news in two modes. 'company': recent articles for one symbol over a date range — headline, source, datetime, summary, URL (\"what's driving AAPL today?\"); requires `symbol`. 'market': broad market headlines by category (general, forex, crypto, merger); uses `category`. Resolve a company name with finnhub_search_symbols first for company mode.",
+    "Financial news in two modes. 'company': recent articles for one symbol over a date range — headline, source, datetime, summary, URL (\"what's driving AAPL today?\"); requires `symbol` (free tier covers about 1 year of history). 'market': broad market headlines by category (general, forex, crypto, merger); uses `category`. Resolve a company name with finnhub_search_symbols first for company mode.",
   annotations: { readOnlyHint: true, openWorldHint: true },
   input: z.object({
     mode: z
@@ -72,38 +86,41 @@ export const getNews = tool('finnhub_get_news', {
       .toUpperCase()
       .optional()
       .describe(
-        'Required and nonblank for `company` mode. US ticker, trimmed and uppercased with punctuation preserved. Ignored in `market` mode.',
+        'Required and nonblank for `company` mode. Single US ticker, trimmed and uppercased with punctuation preserved (comma-separated lists are rejected in company mode). Ignored with a notice in `market` mode.',
       ),
     from: z
       .string()
       .optional()
       .describe(
-        'Company mode: window start (YYYY-MM-DD). Omitted or empty defaults to today − 7 days in UTC.',
+        'Company mode: window start (YYYY-MM-DD, inclusive UTC day). Omitted or empty defaults to today − 7 days in UTC. Ignored with a notice in `market` mode.',
       ),
     to: z
       .string()
       .optional()
       .describe(
-        'Company mode: window end (YYYY-MM-DD). Omitted or empty defaults to today in UTC.',
+        'Company mode: window end (YYYY-MM-DD, inclusive UTC day). Omitted or empty defaults to today in UTC. Ignored with a notice in `market` mode.',
       ),
     category: z
       .enum(['general', 'forex', 'crypto', 'merger'])
       .default('general')
-      .describe('Market mode: news category. See finnhub://news-categories.'),
+      .describe(
+        'Market mode: news category. See finnhub://news-categories. Non-default values are ignored with a notice in `company` mode.',
+      ),
     limit: z
       .number()
       .int()
       .min(1)
-      .max(100)
       .default(15)
-      .describe('Max articles (1–100). Default 15 — news lists run long; keep context lean.'),
+      .describe(
+        `Max articles per page. Default 15 — news lists run long; keep context lean. Capped at ${NEWS_PAGE_LIMIT} in both modes (larger values clamp unless FINNHUB_CLAMP_LIMITS=false).`,
+      ),
     offset: z
       .number()
       .int()
       .nonnegative()
       .optional()
       .describe(
-        'Company mode only. Zero-based article offset (default 0). Use nextOffset to continue. Each page refetches Finnhub, so results may shift.',
+        'Zero-based article offset for both modes (default 0). Use nextOffset to continue. Each page refetches Finnhub, so results may shift.',
       ),
   }),
   output: z.object({
@@ -131,16 +148,34 @@ export const getNews = tool('finnhub_get_news', {
   }),
 
   enrichment: {
+    symbol: z.string().optional().describe('Normalized ticker sent to Finnhub in company mode.'),
+    from: z
+      .string()
+      .optional()
+      .describe('Resolved UTC window start date (YYYY-MM-DD) sent to Finnhub in company mode.'),
+    to: z
+      .string()
+      .optional()
+      .describe('Resolved UTC window end date (YYYY-MM-DD) sent to Finnhub in company mode.'),
+    category: z.string().optional().describe('Category sent to Finnhub in market mode.'),
     ...windowPageEnrichment,
-    totalCount: z.number().describe('Articles fetched from Finnhub before local paging.'),
+    totalCount: z
+      .number()
+      .describe(
+        'Articles fetched from Finnhub (and retained within the requested UTC date window in company mode) before local paging.',
+      ),
     truncated: z
       .boolean()
       .optional()
       .describe('True when fetched articles remain after this page.'),
     shown: z.number().optional().describe('Number of articles returned.'),
     cap: z.number().optional().describe('The limit that was applied.'),
-    notice: z.string().optional().describe('Empty-result, upstream coverage, or paging guidance.'),
+    notice: z
+      .string()
+      .optional()
+      .describe('Ignored-filter, empty-result, upstream coverage, or paging guidance.'),
   },
+  enrichmentTrailer: escapedNoticeTrailer,
 
   errors: [
     {
@@ -161,7 +196,20 @@ export const getNews = tool('finnhub_get_news', {
       reason: 'missing_symbol',
       code: JsonRpcErrorCode.ValidationError,
       when: "mode 'company' was requested without a symbol.",
-      recovery: 'Provide a `symbol` for company mode, or switch to mode: market with a category.',
+      recovery: 'Provide a symbol for company mode, or switch to mode: market with a category.',
+    },
+    {
+      reason: 'multiple_symbols',
+      code: JsonRpcErrorCode.ValidationError,
+      when: 'The `symbol` parameter contains a comma-separated list of tickers in company mode.',
+      recovery:
+        'Pass a single ticker in symbol (for example, "AAPL") and call the tool separately for each additional ticker.',
+    },
+    {
+      reason: 'limit_exceeded',
+      code: JsonRpcErrorCode.ValidationError,
+      when: `Requested more than ${NEWS_PAGE_LIMIT} articles per page with FINNHUB_CLAMP_LIMITS disabled.`,
+      recovery: `Use a limit of ${NEWS_PAGE_LIMIT} or less and continue with nextOffset, or enable FINNHUB_CLAMP_LIMITS to clamp automatically.`,
     },
     {
       reason: 'not_us_or_paid',
@@ -183,7 +231,28 @@ export const getNews = tool('finnhub_get_news', {
         });
       }
       const symbol = input.symbol;
-      const { from, to } = dateWindow(input, -7, 0);
+      if (hasMultipleSymbols(symbol)) {
+        throw ctx.fail(
+          'multiple_symbols',
+          'The symbol parameter accepts one ticker at a time (for example, "AAPL"), not a comma-separated list.',
+          { symbol, ...ctx.recoveryFor('multiple_symbols') },
+        );
+      }
+      const { from, to, now } = dateWindow(input, -7, 0);
+      const limitResult = resolveClampedLimit(
+        input.limit,
+        NEWS_PAGE_LIMIT,
+        'finnhub_get_news',
+        'company',
+        ctx,
+      );
+      if (limitResult === null) {
+        throw ctx.fail(
+          'limit_exceeded',
+          `Company news allows at most ${NEWS_PAGE_LIMIT} articles per page when FINNHUB_CLAMP_LIMITS is disabled.`,
+          { requested: input.limit, cap: NEWS_PAGE_LIMIT, ...ctx.recoveryFor('limit_exceeded') },
+        );
+      }
       let raw: FinnhubNewsArticle[];
       try {
         raw = await service.companyNews(symbol, from, to, ctx);
@@ -196,37 +265,91 @@ export const getNews = tool('finnhub_get_news', {
         }
         throw err;
       }
-      if (raw.length === 0) {
-        ctx.enrich.notice(
-          `No articles for "${symbol}" between ${from} and ${to}. Widen the date range.`,
-        );
-      }
-      const rows = raw.toSorted((a, b) => b.datetime - a.datetime || articleTie(a, b));
+
+      const { startSec, endExclusiveSec } = utcDateRangeEpochBounds(from, to);
+      const rows = raw
+        .filter((a) => a.datetime >= startSec && a.datetime < endExclusiveSec)
+        .toSorted((a, b) => b.datetime - a.datetime || articleTie(a, b));
+
+      ctx.enrich({ symbol, from, to });
+
       const newest = rows[0];
       const oldest = rows.at(-1);
-      page = pageWindow(
-        rows,
-        input,
-        ctx,
-        newest && oldest
+      const historyBoundary = subtractUtcMonths(now, COMPANY_FREE_HISTORY_MONTHS);
+      const hasRowBeforeBoundary =
+        oldest !== undefined && isoTimestamp(oldest.datetime).slice(0, 10) < historyBoundary;
+      const pastFreeHistory = from < historyBoundary && !hasRowBeforeBoundary;
+
+      const notices: Array<string | undefined | false> = [
+        input.category !== 'general' && ignoredFiltersNotice(['category'], 'company', 'market'),
+        limitResult.clamped &&
+          formatClampNotice(input.limit, limitResult.appliedLimit, rows.length, input.offset ?? 0),
+      ];
+      if (!newest || !oldest) {
+        notices.push(
+          pastFreeHistory
+            ? `No articles for "${symbol}" between ${from} and ${to}.`
+            : `No articles for "${symbol}" between ${from} and ${to}. Widen the date range.`,
+        );
+      }
+      if (pastFreeHistory) {
+        notices.push(
+          `Finnhub's free plan covers about 1 year of company-news history (dates before ${historyBoundary} UTC may be omitted; earlier dates may require a paid plan).`,
+        );
+      }
+      if (newest && oldest) {
+        notices.push(
+          'Finnhub may omit articles in the requested window. Try a narrower window or an earlier to date for older articles.',
+        );
+      }
+
+      page = pageWindow(rows, { limit: limitResult.appliedLimit, offset: input.offset }, ctx, {
+        ...(newest && oldest
           ? {
-              fetchedFrom: isoTimestamp(oldest.datetime),
-              fetchedTo: isoTimestamp(newest.datetime),
-              warning:
-                'Finnhub may omit articles in the requested window. Try a narrower window or an earlier to date for older articles.',
+              coverage: {
+                fetchedFrom: isoTimestamp(oldest.datetime),
+                fetchedTo: isoTimestamp(newest.datetime),
+              },
             }
-          : undefined,
-      );
+          : {}),
+        notices,
+      });
       total = rows.length;
     } else {
-      const rows = await service.marketNews(input.category, ctx);
-      total = rows.length;
-      if (total === 0) {
-        ctx.enrich.notice(`No articles in the "${input.category}" category right now.`);
+      const limitResult = resolveClampedLimit(
+        input.limit,
+        NEWS_PAGE_LIMIT,
+        'finnhub_get_news',
+        'market',
+        ctx,
+      );
+      if (limitResult === null) {
+        throw ctx.fail(
+          'limit_exceeded',
+          `Market news allows at most ${NEWS_PAGE_LIMIT} articles per page when FINNHUB_CLAMP_LIMITS is disabled.`,
+          { requested: input.limit, cap: NEWS_PAGE_LIMIT, ...ctx.recoveryFor('limit_exceeded') },
+        );
       }
-      ctx.enrich.total(total);
-      page = rows.toSorted((a, b) => b.datetime - a.datetime).slice(0, input.limit);
-      if (total > input.limit) ctx.enrich.truncated({ shown: page.length, cap: input.limit });
+      const raw = await service.marketNews(input.category, ctx);
+      const rows = raw.toSorted((a, b) => b.datetime - a.datetime || articleTie(a, b));
+      total = rows.length;
+
+      ctx.enrich({ category: input.category });
+      const ignored: string[] = [];
+      if (input.symbol) ignored.push('symbol');
+      if (input.from?.trim()) ignored.push('from');
+      if (input.to?.trim()) ignored.push('to');
+
+      const notices: Array<string | undefined | false> = [
+        ignoredFiltersNotice(ignored, 'market', 'company'),
+        limitResult.clamped &&
+          formatClampNotice(input.limit, limitResult.appliedLimit, total, input.offset ?? 0),
+        total === 0 && `No articles in the "${input.category}" category right now.`,
+      ];
+
+      page = pageWindow(rows, { limit: limitResult.appliedLimit, offset: input.offset }, ctx, {
+        notices,
+      });
     }
 
     ctx.log.info('News fetched', {
@@ -241,7 +364,7 @@ export const getNews = tool('finnhub_get_news', {
   format: (result) => {
     const header = `**${result.mode} news**`;
     if (result.articles.length === 0) {
-      return [{ type: 'text', text: `${header}\nNo articles.` }];
+      return [{ type: 'text', text: `${header}\nNo articles on this page.` }];
     }
     const lines: string[] = [header, ''];
     for (const a of result.articles) {

@@ -34,6 +34,12 @@
       "description": "Free Finnhub API key from https://finnhub.io/register (Dashboard → API key). Free tier: 60 req/min, US real-time.",
       "sensitive": true,
       "default": ""
+    },
+    "FINNHUB_CLAMP_LIMITS": {
+      "type": "boolean",
+      "title": "Clamp Oversized Limits",
+      "description": "Clamp limit values above each path cap (250 news/search, 1,500 earnings calendar, 1,000 insider transactions) with a notice instead of failing with limit_exceeded.",
+      "default": true
     }
   },
   "mcpServers": {
@@ -42,7 +48,8 @@
       "args": ["-y", "@cyanheads/finnhub-mcp-server"],
       "env": {
         "MCP_TRANSPORT_TYPE": "stdio",
-        "FINNHUB_API_KEY": "${user_config.FINNHUB_API_KEY}"
+        "FINNHUB_API_KEY": "${user_config.FINNHUB_API_KEY}",
+        "FINNHUB_CLAMP_LIMITS": "${user_config.FINNHUB_CLAMP_LIMITS}"
       }
     }
   }

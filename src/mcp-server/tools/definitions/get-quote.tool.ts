@@ -1,18 +1,41 @@
 /**
  * @fileoverview finnhub_get_quote — real-time price quote for one US stock
  * symbol, paired with live market-status so the response states whether the
- * price is live or the prior close. The market-hours flag is the whole reason
- * this is not a one-line curl wrapper.
+ * price is a live trade from the current exchange day or a last trade (market
+ * closed, earlier day, or status unavailable) — never implies a stale price is
+ * live or calls `current` the prior close.
  * @module mcp-server/tools/definitions/get-quote.tool
  */
 
 import { tool, z } from '@cyanheads/mcp-ts-core';
 import { JsonRpcErrorCode, McpError } from '@cyanheads/mcp-ts-core/errors';
+import { escapeMarkdownInline } from '@cyanheads/mcp-ts-core/utils';
 import { getFinnhubService } from '@/services/finnhub/finnhub-service.js';
+import { hasMultipleSymbols } from './tool-helpers.js';
+
+/** Preserve a non-empty string verbatim; map omitted, blank, or non-string values to `null`. */
+function nonEmptyString(value: unknown): string | null {
+  return typeof value === 'string' && value.trim().length > 0 ? value : null;
+}
+
+/** True when two Unix-epoch-second timestamps fall on the same ISO calendar date in `timeZone`. */
+function sameExchangeDate(quoteSeconds: number, statusSeconds: number, timeZone: string): boolean {
+  const formatter = new Intl.DateTimeFormat('en-CA', {
+    calendar: 'iso8601',
+    timeZone,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  });
+  return (
+    formatter.format(new Date(quoteSeconds * 1000)) ===
+    formatter.format(new Date(statusSeconds * 1000))
+  );
+}
 
 export const getQuote = tool('finnhub_get_quote', {
   description:
-    'Real-time price quote for one US stock symbol: current, change, %change, open, high, low, previous close. Pairs the quote with live market-status so the response states whether the price is live or the prior close — never implies a stale price is live. Resolve a name to a symbol with finnhub_search_symbols first. International symbols (with an exchange suffix like ".TO") are not on the free tier and return a clear error.',
+    'Real-time price quote for one US stock symbol: current, change, %change, open, high, low, previous close. Pairs the quote with live market-status and marks `priceIsLive` true only when the US market is open and `quoteTime` matches the market-status calendar date in its exchange timezone — otherwise `current` is a last trade (market closed, earlier day, or freshness unknown), distinct from `previousClose`. Resolve a name to a symbol with finnhub_search_symbols first. International symbols (with an exchange suffix like ".TO") are not on the free tier and return a clear error.',
   annotations: { readOnlyHint: true, openWorldHint: true },
   input: z.object({
     symbol: z
@@ -29,7 +52,7 @@ export const getQuote = tool('finnhub_get_quote', {
     current: z
       .number()
       .describe(
-        'Current price when the market is open; the most recent close when it is not — read `priceIsLive`.',
+        'Latest reported trade price. Live only when `priceIsLive` is true; otherwise a last trade (market closed, earlier exchange day, or freshness unknown) — distinct from `previousClose`.',
       ),
     change: z
       .number()
@@ -48,13 +71,13 @@ export const getQuote = tool('finnhub_get_quote', {
       .boolean()
       .nullable()
       .describe(
-        'Whether the US market is currently open. Null when the market-status check failed.',
+        'Whether the US market is currently open. Null when the market-status check failed or lacked a valid timestamp/timezone while open.',
       ),
     session: z
-      .enum(['pre-market', 'regular', 'post-market'])
+      .string()
       .nullable()
       .describe(
-        'Finnhub market session. Null when Finnhub reports no active session or status is unavailable.',
+        'Finnhub market session label verbatim (e.g., "pre-market", "regular", "post-market", "overnight"). Null when Finnhub reports no active session or status is unavailable.',
       ),
     holiday: z
       .string()
@@ -63,11 +86,17 @@ export const getQuote = tool('finnhub_get_quote', {
     priceIsLive: z
       .boolean()
       .describe(
-        'True only when the market is open. When false, `current` is the prior close, not a live price.',
+        "True only when the US market is open and `quoteTime` falls on the same calendar date as Finnhub's market-status timestamp in its reported exchange timezone. When false, `current` is a last trade, not a live price.",
       ),
   }),
 
   errors: [
+    {
+      reason: 'multiple_symbols',
+      code: JsonRpcErrorCode.ValidationError,
+      when: 'The `symbol` parameter contained a comma separating multiple tickers.',
+      recovery: 'Pass a single ticker in symbol (e.g., "AAPL") and call the tool once per symbol.',
+    },
     {
       reason: 'symbol_not_found',
       code: JsonRpcErrorCode.NotFound,
@@ -85,6 +114,17 @@ export const getQuote = tool('finnhub_get_quote', {
   ],
 
   async handler(input, ctx) {
+    if (hasMultipleSymbols(input.symbol)) {
+      throw ctx.fail(
+        'multiple_symbols',
+        `The symbol parameter accepts one ticker at a time (e.g., "AAPL"), not "${input.symbol}".`,
+        {
+          symbol: input.symbol,
+          ...ctx.recoveryFor('multiple_symbols'),
+        },
+      );
+    }
+
     const service = getFinnhubService();
     const [quoteResult, statusResult] = await Promise.allSettled([
       service.quote(input.symbol, ctx),
@@ -114,15 +154,43 @@ export const getQuote = tool('finnhub_get_quote', {
       });
     }
 
-    const marketOpen = statusResult.status === 'fulfilled' ? statusResult.value.isOpen : null;
-    const session = statusResult.status === 'fulfilled' ? statusResult.value.session : null;
-    const holiday = statusResult.status === 'fulfilled' ? statusResult.value.holiday : null;
-    const priceIsLive = marketOpen === true;
+    let marketOpen: boolean | null = null;
+    let session: string | null = null;
+    let holiday: string | null = null;
+    let priceIsLive = false;
 
     if (statusResult.status === 'rejected') {
       ctx.log.warning('Market-status fetch failed; price freshness unknown', {
         symbol: input.symbol,
       });
+    } else if (statusResult.value.isOpen !== true) {
+      marketOpen = false;
+      session = nonEmptyString(statusResult.value.session);
+      holiday = nonEmptyString(statusResult.value.holiday);
+    } else if (
+      typeof statusResult.value.t !== 'number' ||
+      !Number.isFinite(statusResult.value.t) ||
+      typeof statusResult.value.timezone !== 'string' ||
+      statusResult.value.timezone.length === 0
+    ) {
+      ctx.log.warning(
+        'Market-status missing valid timestamp or timezone; price freshness unknown',
+        { symbol: input.symbol },
+      );
+    } else {
+      const { t, timezone, session: rawSession, holiday: rawHoliday } = statusResult.value;
+      try {
+        priceIsLive = sameExchangeDate(quote.t, t, timezone);
+        marketOpen = true;
+        session = nonEmptyString(rawSession);
+        holiday = nonEmptyString(rawHoliday);
+      } catch (err) {
+        if (!(err instanceof RangeError)) throw err;
+        ctx.log.warning('Market-status timezone or timestamp invalid; price freshness unknown', {
+          symbol: input.symbol,
+          timezone,
+        });
+      }
     }
 
     return {
@@ -154,26 +222,38 @@ export const getQuote = tool('finnhub_get_quote', {
     const pct =
       result.percentChange == null
         ? 'n/a'
-        : `${result.percentChange > 0 ? '+' : ''}${result.percentChange.toFixed(2)}%`;
-    const chg = result.change == null ? 'n/a' : result.change.toFixed(2);
-    const freshness =
-      result.marketOpen == null
-        ? 'freshness unknown'
-        : result.session
-          ? `${result.session} — ${result.priceIsLive ? 'live' : 'prior close'}`
+        : `${result.percentChange > 0 ? '+' : ''}${String(result.percentChange)}%`;
+    const chg = result.change == null ? 'n/a' : String(result.change);
+    const safeSession =
+      result.session !== null && result.session.length > 0
+        ? escapeMarkdownInline(result.session)
+        : null;
+    const safeHoliday =
+      result.holiday !== null && result.holiday.length > 0
+        ? escapeMarkdownInline(result.holiday)
+        : null;
+    let freshness: string;
+    if (result.marketOpen === null) {
+      freshness = 'freshness unknown';
+    } else {
+      const state =
+        result.marketOpen === false
+          ? 'last trade, market closed'
           : result.priceIsLive
             ? 'live'
-            : 'prior close — market closed';
+            : 'last trade from an earlier day, market open';
+      freshness = safeSession !== null ? `${safeSession} — ${state}` : state;
+    }
 
     const lines = [
-      `**${result.symbol}** $${result.current} ${arrow} ${pct} (${freshness})`,
+      `**${escapeMarkdownInline(result.symbol)}** $${result.current} ${arrow} ${pct} (${freshness})`,
       `Change: ${chg} | Open: ${result.open} | High: ${result.high} | Low: ${result.low} | Prev close: ${result.previousClose}`,
       `Quote time: ${result.quoteTime}${
         result.marketOpen == null ? '' : ` | Market open: ${result.marketOpen ? 'yes' : 'no'}`
       }`,
     ];
-    if (result.session !== null) lines.push(`Market session: ${result.session}`);
-    if (result.holiday !== null) lines.push(`Holiday: ${result.holiday}`);
+    if (safeSession !== null) lines.push(`Market session: ${safeSession}`);
+    if (safeHoliday !== null) lines.push(`Holiday: ${safeHoliday}`);
     return [{ type: 'text', text: lines.join('\n') }];
   },
 });

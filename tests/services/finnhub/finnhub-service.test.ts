@@ -24,6 +24,7 @@ vi.mock('@/config/server-config.js', () => ({
   getServerConfig: () => ({
     apiKey: 'test-key',
     baseUrl: 'https://finnhub.io/api/v1',
+    clampLimits: true,
   }),
 }));
 
@@ -198,5 +199,53 @@ describe('FinnhubService', () => {
 
     const calledUrl = new URL(String(fetchWithTimeoutMock.mock.calls[0]?.[0]));
     expect(calledUrl.searchParams.get('symbol')).toBe('AAPL');
+  });
+
+  it('fetches insider transactions with symbol, from, to, and token', async () => {
+    const payload = { data: [], symbol: 'DAL' };
+    fetchWithTimeoutMock.mockResolvedValue(okResponse(payload));
+    const service = new FinnhubService();
+
+    await expect(
+      service.insiderTransactions('DAL', '2026-10-10', '2026-11-08', createMockContext()),
+    ).resolves.toEqual(payload);
+
+    const calledUrl = new URL(String(fetchWithTimeoutMock.mock.calls[0]?.[0]));
+    expect(calledUrl.pathname).toBe('/api/v1/stock/insider-transactions');
+    expect(Object.fromEntries(calledUrl.searchParams)).toEqual({
+      symbol: 'DAL',
+      from: '2026-10-10',
+      to: '2026-11-08',
+      token: 'test-key',
+    });
+  });
+
+  it('fetches insider sentiment and passes HTTP 403 through as Forbidden', async () => {
+    const payload = {
+      data: [{ symbol: 'DAL', year: 2026, month: 11, change: 10, mspr: 12.5 }],
+      symbol: 'DAL',
+    };
+    fetchWithTimeoutMock.mockResolvedValueOnce(okResponse(payload));
+    const service = new FinnhubService();
+
+    await expect(
+      service.insiderSentiment('DAL', '2026-01-01', '2026-11-30', createMockContext()),
+    ).resolves.toEqual(payload);
+
+    const calledUrl = new URL(String(fetchWithTimeoutMock.mock.calls[0]?.[0]));
+    expect(calledUrl.pathname).toBe('/api/v1/stock/insider-sentiment');
+    expect(Object.fromEntries(calledUrl.searchParams)).toEqual({
+      symbol: 'DAL',
+      from: '2026-01-01',
+      to: '2026-11-30',
+      token: 'test-key',
+    });
+
+    fetchWithTimeoutMock.mockRejectedValueOnce(makeNonOkThrow(403));
+    const err = await service
+      .insiderSentiment('SHOP.TO', '2026-01-01', '2026-11-30', createMockContext())
+      .catch((e) => e);
+    expect(err).toBeInstanceOf(McpError);
+    expect(err.code).toBe(JsonRpcErrorCode.Forbidden);
   });
 });
