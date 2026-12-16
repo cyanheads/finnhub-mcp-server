@@ -2,6 +2,10 @@
 
 All notable changes to this project. Each entry links to its full per-version file in [changelog/](changelog/).
 
+## [0.3.0](changelog/0.3.x/0.3.0.md) — 2026-12-16
+
+Add finnhub_get_insider_activity, uniform pagination and limit clamping, opt-in usage reports, and quote and formatting fixes.
+
 ## [0.2.1](changelog/0.2.x/0.2.1.md) — 2026-11-20
 
 Page Finnhub earnings and company news and see reported EPS and revenue in the calendar.

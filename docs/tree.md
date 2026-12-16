@@ -1,6 +1,6 @@
 # finnhub-mcp-server - Directory Structure
 
-Generated on: 2026-12-16 10:57:42
+Generated on: 2026-12-16 11:41:01
 
 ```text
 finnhub-mcp-server/
@@ -26,6 +26,7 @@ finnhub-mcp-server/
 ├── changelog/
 │   ├── 0.1.x/
 │   ├── 0.2.x/
+│   ├── 0.3.x/
 │   └── template.md
 ├── docs/
 │   └── design.md

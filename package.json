@@ -1,6 +1,6 @@
 {
   "name": "@cyanheads/finnhub-mcp-server",
-  "version": "0.2.1",
+  "version": "0.3.0",
   "mcpName": "io.github.cyanheads/finnhub-mcp-server",
   "description": "Real-time US-equity quotes, company fundamentals, earnings, insider activity, analyst trends, and financial news via Finnhub. STDIO or Streamable HTTP.",
   "type": "module",
